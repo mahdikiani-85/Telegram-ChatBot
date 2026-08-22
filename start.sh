@@ -17,6 +17,12 @@ if [ -n "${IG_COOKIES_B64:-}" ] && [ -z "${INSTAGRAM_COOKIES_FILE:-}" ]; then
     export INSTAGRAM_COOKIES_FILE="$DATA/ig_cookies.txt"
 fi
 
+if [ -n "${YT_COOKIES_B64:-}" ] && [ -z "${YOUTUBE_COOKIES_FILE:-}" ]; then
+    echo "[start.sh] Restoring YouTube cookies from YT_COOKIES_B64..."
+    echo "$YT_COOKIES_B64" | base64 -d > "$DATA/yt_cookies.txt"
+    export YOUTUBE_COOKIES_FILE="$DATA/yt_cookies.txt"
+fi
+
 # Start Telegram Local Bot API Server in background
 PORT="${LOCAL_API_PORT:-8081}"
 DBDIR="$DATA/tgapi_db"
