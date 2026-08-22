@@ -54,6 +54,9 @@ TELEGRAM_TOKEN_LIGHT = os.environ.get("TELEGRAM_TOKEN_LIGHT")
 # throttles/soft-blocks anonymous scraping — that's an Instagram-side
 # limitation, not something this code can fully work around.
 INSTAGRAM_COOKIES_FILE = os.environ.get("INSTAGRAM_COOKIES_FILE")
+# YouTube cookies (Netscape format) — same idea as Instagram: export from
+# a browser logged into YouTube to bypass bot-detection / rate-limiting.
+YOUTUBE_COOKIES_FILE = os.environ.get("YOUTUBE_COOKIES_FILE")
 TELEGRAM_UPLOAD_MAX_BYTES = 2000 * 1024 * 1024  # 2 GB — Local Bot API Server allows up to 2GB uploads
 
 # YouTube downloader (yt-dlp based). Progressive formats only (video+audio
@@ -4958,6 +4961,8 @@ def _extract_youtube_qualities(url):
     ffmpeg_path = _ffmpeg_location()
 
     ydl_opts = {"quiet": True, "no_warnings": True, "socket_timeout": 30, "retries": 2}
+    if YOUTUBE_COOKIES_FILE and os.path.isfile(YOUTUBE_COOKIES_FILE):
+        ydl_opts["cookiefile"] = YOUTUBE_COOKIES_FILE
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=False)
