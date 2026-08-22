@@ -6,34 +6,31 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# Install everything we need in one shot
+# Install build tools, ffmpeg, and git
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    cmake \
-    make \
-    g++ \
-    libssl-dev \
-    zlib1g-dev \
-    libreadline-dev \
-    ffmpeg \
-    ca-certificates \
-    git \
+    build-essential cmake make g++ \
+    libssl-dev zlib1g-dev libreadline-dev \
+    ffmpeg ca-certificates git \
     && rm -rf /var/lib/apt/lists/*
 
-# Build official Telegram Bot API Server
-RUN git clone --depth 1 https://github.com/tdlib/telegram-bot-api.git /tmp/tgapi \
-    && cd /tmp/tgapi \
+# Clone with --recursive to get submodules (td/)
+RUN git clone --recursive --depth 1 \
+    https://github.com/tdlib/telegram-bot-api.git /tmp/tgapi
+
+# Build
+RUN cd /tmp/tgapi \
     && mkdir -p build \
     && cd build \
-    && cmake .. \
+    && cmake -DCMAKE_BUILD_TYPE=Release .. \
     && make -j$(nproc) \
-    && cp telegram-bot-api /usr/local/bin/telegram-bot-api \
-    && rm -rf /tmp/tgapi
+    && cp telegram-bot-api /usr/local/bin/telegram-bot-api
 
-# Clean up build tools to shrink image
-RUN apt-get purge -y --auto-remove build-essential cmake make git \
+# Clean up source and build tools
+RUN rm -rf /tmp/tgapi \
+    && apt-get purge -y --auto-remove build-essential cmake make git \
     && rm -rf /var/lib/apt/lists/*
 
+# Python dependencies
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
