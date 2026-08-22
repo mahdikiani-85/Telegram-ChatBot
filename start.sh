@@ -19,23 +19,20 @@ fi
 
 # Start Telegram Local Bot API Server in background
 PORT="${LOCAL_API_PORT:-8081}"
-API_ID="${TELEGRAM_BOT_API_ID:-}"
-API_HASH="${TELEGRAM_BOT_API_HASH:-}"
 DBDIR="$DATA/tgapi_db"
 mkdir -p "$DBDIR"
 
 echo "[start.sh] Starting Local Bot API Server on port $PORT..."
 telegram-bot-api \
-    --phone=$TELEGRAM_TOKEN \
-    --api-id=${API_ID:-6} \
-    --api-hash=${API_HASH:-7} \
+    --api-id="${TELEGRAM_BOT_API_ID:?Set TELEGRAM_BOT_API_ID in env vars}" \
+    --api-hash="${TELEGRAM_BOT_API_HASH:?Set TELEGRAM_BOT_API_HASH in env vars}" \
     --http-port="$PORT" \
     --dir="$DBDIR" &
 TGAPI_PID=$!
 
 # Wait for the server to be ready
 echo "[start.sh] Waiting for Bot API Server to start..."
-for i in $(seq 1 30); do
+for i in $(seq 1 60); do
     if curl -sf "http://localhost:$PORT/" > /dev/null 2>&1; then
         echo "[start.sh] Bot API Server is ready ✅"
         break
