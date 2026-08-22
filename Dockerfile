@@ -8,7 +8,7 @@ WORKDIR /app
 
 # Install build tools, ffmpeg, and git
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential cmake make g++ \
+    build-essential cmake make g++ gperf \
     libssl-dev zlib1g-dev libreadline-dev \
     ffmpeg ca-certificates git \
     && rm -rf /var/lib/apt/lists/*
