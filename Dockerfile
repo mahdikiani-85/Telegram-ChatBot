@@ -6,24 +6,34 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-# Build deps for telegram-bot-api server + ffmpeg for yt-dlp HD merges
+# Install everything we need in one shot
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    g++ cmake libssl-dev zlib1g-dev libreadline-dev \
-    ffmpeg ca-certificates git \
+    build-essential \
+    cmake \
+    make \
+    g++ \
+    libssl-dev \
+    zlib1g-dev \
+    libreadline-dev \
+    ffmpeg \
+    ca-certificates \
+    git \
     && rm -rf /var/lib/apt/lists/*
 
-# Build official Telegram Bot API Server (local, up to 2GB upload)
+# Build official Telegram Bot API Server
 RUN git clone --depth 1 https://github.com/tdlib/telegram-bot-api.git /tmp/tgapi \
     && cd /tmp/tgapi \
-    && cmake -B build \
-    && cmake --build build -j$(nproc) \
-    && cp build/telegram-bot-api /usr/local/bin/telegram-bot-api \
+    && mkdir -p build \
+    && cd build \
+    && cmake .. \
+    && make -j$(nproc) \
+    && cp telegram-bot-api /usr/local/bin/telegram-bot-api \
     && rm -rf /tmp/tgapi
 
-RUN apt-get purge -y --auto-remove g++ cmake git \
+# Clean up build tools to shrink image
+RUN apt-get purge -y --auto-remove build-essential cmake make git \
     && rm -rf /var/lib/apt/lists/*
 
-# Python dependencies
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
@@ -34,6 +44,6 @@ RUN chmod +x start.sh
 ENV DATA_DIR=/data \
     LOCAL_API_PORT=8081
 
-EXPOSE ${LOCAL_API_PORT}
+EXPOSE 8081
 
 CMD ["./start.sh"]
