@@ -1,5 +1,23 @@
-pyTelegramBotAPI==4.36.0
-requests==2.32.3
+# Pinned exact versions (verified 2026-10-01: import + smoke suite green).
+# Reproducible deploys: a redeploy must build the same bits. Bump one at a
+# time and re-run pytest before deploying.
+pyTelegramBotAPI==4.38.0
+requests==2.34.2
 urllib3==2.2.3
-yt-dlp>=2026.07.04
-imageio-ffmpeg
+yt-dlp==2026.8.19
+imageio-ffmpeg==0.6.0
+instagrapi==3.0.16
+# --- Chess multiplayer (added for real-time chess game) ---
+fastapi==0.115.12
+uvicorn[standard]==0.34.3
+python-chess==1.999
+pydantic>=2.12.5,<2.14
+websockets==15.0.1
+httpx==0.28.1
+# --- Document analysis & PDF generation (pure Python, FadeHost-compatible) ---
+pypdf==5.4.0
+fpdf2==2.9.0
+arabic-reshaper==3.1.0
+python-bidi==0.6.12
+# --- Free zero-API-key Persian/English voice STT fallback ---
+SpeechRecognition==3.18.0
