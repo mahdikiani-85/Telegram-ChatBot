@@ -1667,13 +1667,16 @@ def run_image_generation(bot_instance, message, prompt: str, agnes_client=None, 
                     pass
             display_prompt = clean_prompt if len(clean_prompt) <= 900 else clean_prompt[:900] + "..."
             caption_text = f"🎨 خروجی ساخت تصویر:\n\n`{sanitize_backtick_span(display_prompt)}`"
-            bot_instance.send_photo(
+            sent_p = bot_instance.send_photo(
                 chat_id=message.chat.id,
                 photo=image_bytes,
                 reply_to_message_id=message.message_id,
                 caption=caption_text,
                 parse_mode="Markdown",
             )
+            from services.reactions import mark_non_chat_message
+
+            mark_non_chat_message(sent_p, kind="pic")
             return True
         if processing_msg:
             bot_instance.edit_message_text(

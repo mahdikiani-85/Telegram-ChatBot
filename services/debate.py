@@ -239,7 +239,7 @@ def _debate_loop(chat_id_str, telegram_chat_id, topic, l_opening, l_opening_msg_
         message if the target was deleted — instead of raising or (worse,
         with the legacy argument) silently unthreading. Returns the sent
         message or raises."""
-        return bot_instance.send_message(
+        sent = bot_instance.send_message(
             telegram_chat_id,
             text,
             reply_parameters=types.ReplyParameters(
@@ -248,6 +248,10 @@ def _debate_loop(chat_id_str, telegram_chat_id, topic, l_opening, l_opening_msg_
                 allow_sending_without_reply=True,
             ),
         )
+        from services.reactions import mark_non_chat_message
+
+        mark_non_chat_message(sent, kind="debate")
+        return sent
 
     # First real reply target: Light replies to L's opening message; if that
     # placeholder is gone, fall back to the user's trigger message.
@@ -284,6 +288,9 @@ def _debate_loop(chat_id_str, telegram_chat_id, topic, l_opening, l_opening_msg_
                             chat_id_str, round_num, e)
                 try:
                     light_msg = bot_light.send_message(telegram_chat_id, light_text)
+                    from services.reactions import mark_non_chat_message
+
+                    mark_non_chat_message(light_msg, kind="debate")
                     last_light_msg_id = light_msg.message_id
                     last_sender = "light"
                 except Exception as e2:
@@ -323,6 +330,9 @@ def _debate_loop(chat_id_str, telegram_chat_id, topic, l_opening, l_opening_msg_
                             chat_id_str, round_num, e)
                 try:
                     l_msg = bot.send_message(telegram_chat_id, l_text)
+                    from services.reactions import mark_non_chat_message
+
+                    mark_non_chat_message(l_msg, kind="debate")
                     last_l_msg_id = l_msg.message_id
                     last_sender = "l"
                 except Exception as e2:
@@ -365,7 +375,10 @@ def _debate_loop(chat_id_str, telegram_chat_id, topic, l_opening, l_opening_msg_
                     try:
                         _reply_send(closing_bot, f"🏁 {closing}", last_msg_id or user_message_id)
                     except Exception:
-                        closing_bot.send_message(telegram_chat_id, f"🏁 {closing}")
+                        sent_cl = closing_bot.send_message(telegram_chat_id, f"🏁 {closing}")
+                        from services.reactions import mark_non_chat_message
+
+                        mark_non_chat_message(sent_cl, kind="debate")
         except Exception as close_err:
             log.error("[DEBATE] Chat %s — failed to send closing message: %s",
                       chat_id_str, close_err, exc_info=True)

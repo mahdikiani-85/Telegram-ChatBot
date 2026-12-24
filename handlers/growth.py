@@ -312,7 +312,7 @@ def handle_growth_callback(call):
                 bot.answer_callback_query(call.id, "پلن نامعتبر است.")
                 return
             bot.answer_callback_query(call.id, "⭐ در حال ارسال فاکتور استارز")
-            bot.send_invoice(
+            sent_inv = bot.send_invoice(
                 chat_id=chat.id,
                 title=plan["title"],
                 description=plan["description"],
@@ -321,6 +321,9 @@ def handle_growth_callback(call):
                 currency="XTR",
                 prices=[types.LabeledPrice(label=plan["title"], amount=int(plan["stars"]))],
             )
+            from services.reactions import mark_non_chat_message
+
+            mark_non_chat_message(sent_inv, kind="invoice")
             return
 
         if data == "growth_model":

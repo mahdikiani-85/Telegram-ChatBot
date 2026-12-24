@@ -407,12 +407,15 @@ def feature_gate_message(bot_instance, message, feature, explicit, chat_id=None)
                     if explicit or _feature_notice_ok(bot_instance, uid, f"ublock:{feature}"):
                         note = f"🚫 دسترسی شما به بخش {feature} توسط ادمین محدود شده است."
                         try:
-                            bot_instance.reply_to(message, note)
+                            sent_n = bot_instance.reply_to(message, note)
                         except Exception:
                             try:
-                                bot_instance.send_message(chat.id, note)
+                                sent_n = bot_instance.send_message(chat.id, note)
                             except Exception:
-                                pass
+                                sent_n = None
+                        from services.reactions import mark_non_chat_message
+
+                        mark_non_chat_message(sent_n, kind="system")
                 return False
         if feature_enabled(feature, chat_id=chat_id if chat_id is not None
                            else getattr(chat, "id", None)):
@@ -420,12 +423,15 @@ def feature_gate_message(bot_instance, message, feature, explicit, chat_id=None)
         if explicit or private:
             if explicit or _feature_notice_ok(bot_instance, uid, feature):
                 try:
-                    bot_instance.reply_to(message, _feature_disabled_note(feature))
+                    sent_n = bot_instance.reply_to(message, _feature_disabled_note(feature))
                 except Exception:
                     try:
-                        bot_instance.send_message(chat.id, _feature_disabled_note(feature))
+                        sent_n = bot_instance.send_message(chat.id, _feature_disabled_note(feature))
                     except Exception:
-                        pass
+                        sent_n = None
+                from services.reactions import mark_non_chat_message
+
+                mark_non_chat_message(sent_n, kind="system")
         return False
     except Exception:
         log.warning("feature gate failed; allowing (fail open)", exc_info=True)
@@ -708,7 +714,10 @@ def _send_maintenance_notice(bot_instance, update, kind):
     try:
         if kind in ("message", "edited_message"):
             msg = getattr(update, kind)
-            bot_instance.send_message(msg.chat.id, get_setting(MAINTENANCE_NOTICE_KEY, DEFAULT_MAINTENANCE_NOTICE))
+            sent_m = bot_instance.send_message(msg.chat.id, get_setting(MAINTENANCE_NOTICE_KEY, DEFAULT_MAINTENANCE_NOTICE))
+            from services.reactions import mark_non_chat_message
+
+            mark_non_chat_message(sent_m, kind="system")
         elif kind == "callback_query":
             bot_instance.answer_callback_query(update.callback_query.id, "🚧 Maintenance — try later")
         elif kind == "inline_query":
@@ -793,16 +802,22 @@ def _send_custom_gate_notice(bot_instance, update, kind, text, reply_markup=None
     try:
         if kind in ("message", "edited_message"):
             msg = getattr(update, kind)
-            bot_instance.send_message(
+            sent_g = bot_instance.send_message(
                 msg.chat.id, text, reply_markup=reply_markup, parse_mode=parse_mode)
+            from services.reactions import mark_non_chat_message
+
+            mark_non_chat_message(sent_g, kind="system")
         elif kind == "callback_query":
             bot_instance.answer_callback_query(
                 update.callback_query.id, text[:190], show_alert=True)
             if reply_markup is not None:
                 cmsg = getattr(update.callback_query, "message", None)
                 if cmsg is not None and getattr(cmsg, "chat", None) is not None:
-                    bot_instance.send_message(
+                    sent_g = bot_instance.send_message(
                         cmsg.chat.id, text, reply_markup=reply_markup, parse_mode=parse_mode)
+                    from services.reactions import mark_non_chat_message
+
+                    mark_non_chat_message(sent_g, kind="system")
         elif kind == "inline_query":
             iq = update.inline_query
             bot_instance.answer_inline_query(

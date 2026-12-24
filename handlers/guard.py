@@ -185,9 +185,12 @@ def handle_bot_added_to_group(update):
             pass
         text, kb = _build_group_welcome(chat.id)
         try:
-            bot.send_message(chat.id, text, parse_mode="Markdown", reply_markup=kb, disable_web_page_preview=True)
+            sent_w = bot.send_message(chat.id, text, parse_mode="Markdown", reply_markup=kb, disable_web_page_preview=True)
         except Exception:
-            bot.send_message(chat.id, text.replace("**", "").replace("`", ""), reply_markup=kb, disable_web_page_preview=True)
+            sent_w = bot.send_message(chat.id, text.replace("**", "").replace("`", ""), reply_markup=kb, disable_web_page_preview=True)
+        from services.reactions import mark_non_chat_message
+
+        mark_non_chat_message(sent_w, kind="welcome")
 
         # One-time 3-day VIP reward when adding the bot to a group with >=20 members
         adder = getattr(update, "from_user", None)
@@ -200,12 +203,13 @@ def handle_bot_added_to_group(update):
                 if reward:
                     gtitle = getattr(chat, "title", None) or str(chat.id)
                     try:
-                        bot.send_message(
+                        sent_vip = bot.send_message(
                             adder.id,
                             f"🎉 **تبریک!** به خاطر اضافه کردن ال به گروه **{gtitle}** "
                             f"({mcnt} عضو)، **{reward['vip_days']} روز اشتراک VIP رایگان** برایتان فعال شد!",
                             parse_mode="Markdown",
                         )
+                        mark_non_chat_message(sent_vip, kind="welcome")
                     except Exception:
                         pass
             except Exception:

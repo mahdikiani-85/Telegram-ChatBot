@@ -42,7 +42,7 @@ def escape_markdown(text):
     return re.sub(r"([_*`\[\]])", r"\\\1", str(text))
 
 
-def _safe_reply_to(bot_instance, message, text, **kwargs):
+def _safe_reply_to(bot_instance, message, text, *, mark_non_chat=True, non_chat_kind="ui", **kwargs):
     """Like bot_instance.reply_to(message, text, **kwargs), but doesn't crash
     the whole handler if the message being replied to was deleted in the
     meantime (race condition: user/another bot deletes their message between
@@ -50,14 +50,27 @@ def _safe_reply_to(bot_instance, message, text, **kwargs):
     returns 400 'message to be replied not found'). On that specific error we
     retry as a plain send_message (no reply link) instead of raising. Any
     other Telegram API error is re-raised unchanged so existing except
-    blocks/logging still catch real problems."""
+    blocks/logging still catch real problems.
+
+    When `mark_non_chat=True` (default — used by menus, commands, wizards,
+    and notices), the sent message is recorded in `bot_media_messages` so
+    plain replies to it (without `L`/`ال`) do not trigger AI chat replies."""
     try:
-        return bot_instance.reply_to(message, text, **kwargs)
+        sent = bot_instance.reply_to(message, text, **kwargs)
     except apihelper.ApiTelegramException as e:
         if "message to be replied not found" in str(e).lower():
             log.info("reply_to target missing (chat %s) — falling back to send_message", message.chat.id)
-            return bot_instance.send_message(message.chat.id, text, **kwargs)
-        raise
+            sent = bot_instance.send_message(message.chat.id, text, **kwargs)
+        else:
+            raise
+    if mark_non_chat and sent is not None:
+        try:
+            from services.reactions import mark_non_chat_message
+
+            mark_non_chat_message(sent, kind=non_chat_kind)
+        except Exception:
+            pass
+    return sent
 
 
 def _next_draft_id() -> int:
@@ -569,10 +582,11 @@ class ProgressTracker:
         if self.placeholder_id is not None:
             return self.placeholder_id
         txt = initial_text or self.render_text()
+        extra_kw = {"mark_non_chat": False} if self._reply_fn is _safe_reply_to else {}
         try:
-            msg = self._reply_fn(self.bot, self.message, txt, reply_markup=self._stop_markup())
+            msg = self._reply_fn(self.bot, self.message, txt, reply_markup=self._stop_markup(), **extra_kw)
         except Exception:
-            msg = self._reply_fn(self.bot, self.message, txt)
+            msg = self._reply_fn(self.bot, self.message, txt, **extra_kw)
         self.placeholder_id = getattr(msg, "message_id", None)
         _update_entry_placeholder(self.entry, self.placeholder_id)
         if self.entry is not None:
@@ -722,9 +736,15 @@ def stream_to_telegram_generic(
                 placeholder_id = progress.ensure_placeholder("✦ در حال پردازش")
             else:
                 try:
-                    sent = _safe_reply_to(bot_instance, message, "✦ در حال پردازش", reply_markup=stop_kb)
+                    sent = _safe_reply_to(
+                        bot_instance, message, "✦ در حال پردازش",
+                        reply_markup=stop_kb, mark_non_chat=False,
+                    )
                 except Exception:
-                    sent = _safe_reply_to(bot_instance, message, "✦ در حال پردازش")
+                    sent = _safe_reply_to(
+                        bot_instance, message, "✦ در حال پردازش",
+                        mark_non_chat=False,
+                    )
                 placeholder_id = getattr(sent, "message_id", None)
                 _update_entry_placeholder(request_entry, placeholder_id)
         if placeholder_id is not None:
@@ -741,9 +761,15 @@ def stream_to_telegram_generic(
             placeholder_id = progress.ensure_placeholder(initial_text=initial_text)
         else:
             try:
-                sent = _safe_reply_to(bot_instance, message, initial_text, reply_markup=stop_kb)
+                sent = _safe_reply_to(
+                    bot_instance, message, initial_text,
+                    reply_markup=stop_kb, mark_non_chat=False,
+                )
             except Exception:
-                sent = _safe_reply_to(bot_instance, message, initial_text)
+                sent = _safe_reply_to(
+                    bot_instance, message, initial_text,
+                    mark_non_chat=False,
+                )
             placeholder_id = getattr(sent, "message_id", None)
             _update_entry_placeholder(request_entry, placeholder_id)
         if placeholder_id is not None and not msg_ids:

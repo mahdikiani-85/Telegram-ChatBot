@@ -402,6 +402,18 @@ def _is_reply_to_ignored_guest_msg(replied, my_bot_id):
     ):
         return True
 
+    if my_bot_id and from_id == my_bot_id:
+        try:
+            from handlers.chat import _NON_CHAT_BOT_PREFIXES, _has_non_chat_inline_keyboard
+
+            if _has_non_chat_inline_keyboard(replied):
+                return True
+            norm_txt = re.sub(r"[\*_`]+", "", getattr(replied, "text", None) or "").lstrip()
+            if norm_txt.startswith(_NON_CHAT_BOT_PREFIXES):
+                return True
+        except Exception:
+            pass
+
     return False
 
 
@@ -908,7 +920,8 @@ def _handle_guest_message_generic(bot_instance, guest_msg, is_light):
         if not user_text:
             return
 
-        clean_text = _strip_guest_bot_mention(user_text, is_light=is_light) or user_text
+        stripped_guest_text = _strip_guest_bot_mention(user_text, is_light=is_light)
+        clean_text = stripped_guest_text or user_text
         replied = getattr(guest_msg, "reply_to_message", None)
         ig_urls = extract_instagram_urls(clean_text)
         if not ig_urls:
@@ -917,8 +930,25 @@ def _handle_guest_message_generic(bot_instance, guest_msg, is_light):
                 my_bot_id = ident.get("id") if ident else None
             except Exception:
                 my_bot_id = None
-            if _is_reply_to_ignored_guest_msg(replied, my_bot_id):
-                log.info("guest_message ignored: reply to bot Instagram media or digest.")
+            explicit_name_call = bool(
+                re.match(r"^(?:(?:@[A-Za-z0-9_]{4,64}\s+)?(?:L|ال|لایت|Light)(?:\s|$))", user_text.strip(), re.IGNORECASE)
+            )
+            if _is_reply_to_ignored_guest_msg(replied, my_bot_id) and not explicit_name_call:
+                log.info("guest_message ignored: reply to non-chat bot message; checking reaction only.")
+                try:
+                    from handlers.chat import _replied_text_for_reaction
+                    from services import reactions as reactions_svc
+
+                    reactions_svc.maybe_react_to_message(
+                        bot_instance,
+                        guest_msg,
+                        stripped_guest_text or clean_text,
+                        replied_text=_replied_text_for_reaction(replied),
+                        allow_none=True,
+                        is_guest=True,
+                    )
+                except Exception:
+                    pass
                 return
 
         if not _feature_allows_surface(bot_instance, guest_msg, "guest",
@@ -1207,6 +1237,23 @@ def _handle_guest_message_generic(bot_instance, guest_msg, is_light):
                 has_url=("http://" in clean_text.lower() or "https://" in clean_text.lower()),
             )
 
+            if (
+                stripped_guest_text
+                and guest_turn_decision is not None
+                and guest_turn_decision.get("reaction_only")
+            ):
+                from services import reactions as reactions_svc
+
+                reactions_svc.maybe_react_to_message(
+                    bot_instance,
+                    guest_msg,
+                    stripped_guest_text,
+                    replied_text=rep_txt_for_dec,
+                    allow_none=False,
+                    is_guest=True,
+                )
+                return
+
             gen_intent = (
                 filegen_svc.detect_generation_intent(clean_text, decision_hint=guest_turn_decision)
                 if guest_turn_decision is not None
@@ -1229,6 +1276,36 @@ def _handle_guest_message_generic(bot_instance, guest_msg, is_light):
                 return
         else:
             guest_turn_decision = None
+            if (
+                is_light
+                and stripped_guest_text
+                and "http://" not in clean_text.lower()
+                and "https://" not in clean_text.lower()
+            ):
+                from services import decision_api as decision_svc
+
+                rep_txt_light = (
+                    (getattr(replied, "text", None) or getattr(replied, "caption", None) or "").strip()
+                    if replied else ""
+                )
+                guest_turn_decision = decision_svc.decide_turn(
+                    stripped_guest_text,
+                    replied_text=rep_txt_light,
+                    has_url=False,
+                    allow_actions=False,
+                )
+                if guest_turn_decision is not None and guest_turn_decision.get("reaction_only"):
+                    from services import reactions as reactions_svc
+
+                    reactions_svc.maybe_react_to_message(
+                        bot_instance,
+                        guest_msg,
+                        stripped_guest_text,
+                        replied_text=rep_txt_light,
+                        allow_none=False,
+                        is_guest=True,
+                    )
+                    return
 
         # ---- 6. Standard Guest AI Chat (with Replied Context, URL/GitHub Inspection, Web Search & Persona) ----
         memory_id = f"guest_{'light_' if is_light else ''}{user_id}"
@@ -1578,6 +1655,12 @@ def handle_translate(message):
             full_text = "ترجمهای یافت نشد."
 
         finalize_message(message, progress.placeholder_id, full_text, msg_ids)
+        try:
+            from services.reactions import mark_non_chat_message
+
+            mark_non_chat_message(msg_ids, kind="translate")
+        except Exception:
+            pass
         METRICS["handled"] += 1
 
     except Exception:

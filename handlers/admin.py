@@ -78,11 +78,14 @@ def handle_digest_command(message):
 
         std_text = report["texts"].get("standard", "")
         if not std_text and not report["sent"]:
-            bot.send_message(
+            sent = bot.send_message(
                 message.chat.id,
                 "❌ نتونستم دایجست بسازم — یا `TAVILY_API_KEY` ست نیست، یا سقف روزانه‌ی سرچ تموم شده، "
                 "یا مدل جواب نداد. لاگ سرور رو چک کن.",
             )
+            from services.reactions import mark_non_chat_message
+
+            mark_non_chat_message(sent, kind="admin")
             return
 
         est, consumed = report["estimate"], report["consumed"]
@@ -101,7 +104,10 @@ def handle_digest_command(message):
             f"🔎 {est_line} | {use_line}\n\n"
             f"---\n\n{std_text}"
         )
-        bot.send_message(message.chat.id, text[:4000], parse_mode="Markdown")
+        sent = bot.send_message(message.chat.id, text[:4000], parse_mode="Markdown")
+        from services.reactions import mark_non_chat_message
+
+        mark_non_chat_message(sent, kind="admin")
     except Exception:
         log.error("DIGEST COMMAND ERROR", exc_info=True)
         admin_notifier.notify("digest_command_error", traceback.format_exc(limit=5))

@@ -2442,8 +2442,13 @@ def _send_broadcast_one(cid, draft):
     error string (failed). Flood-wait is honored with bounded retries."""
     for attempt in range(BROADCAST_FLOOD_RETRIES + 1):
         try:
-            bot.copy_message(chat_id=cid, from_chat_id=draft["source_chat"],
-                             message_id=draft["source_msg"])
+            copied = bot.copy_message(chat_id=cid, from_chat_id=draft["source_chat"],
+                                      message_id=draft["source_msg"])
+            mid = getattr(copied, "message_id", None)
+            if mid is not None:
+                from services.reactions import mark_non_chat_message
+
+                mark_non_chat_message((cid, mid), kind="broadcast")
             return "sent"
         except apihelper.ApiTelegramException as e:
             kind = _classify_broadcast_error(e)

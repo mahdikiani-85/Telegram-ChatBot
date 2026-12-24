@@ -144,7 +144,7 @@ def send_daily_backup(admin_id=None):
 
     try:
         with open(path, "rb") as fh:
-            bot.send_document(
+            sent_bk = bot.send_document(
                 target, fh,
                 visible_file_name=os.path.basename(path),
                 caption=(
@@ -153,6 +153,9 @@ def send_daily_backup(admin_id=None):
                     f"حجم فشرده: {size / 1024:.0f} KB"
                 ),
             )
+            from services.reactions import mark_non_chat_message
+
+            mark_non_chat_message(sent_bk, kind="backup")
         METRICS["backups_sent"] = METRICS.get("backups_sent", 0) + 1
         log.info("Daily DB backup sent to admin (%.0f KB).", size / 1024)
         return True

@@ -34,6 +34,7 @@ from services import filegen as filegen_svc
 from services import inputs as input_svc
 from services import panel_settings as ps
 from services import personas as persona_svc
+from services import reactions as reactions_svc
 from services.debate import (
     extract_debate_topic,
     is_debate_active,
@@ -140,11 +141,140 @@ def is_name_call(text):
 
 _DIGEST_HEADING_PREFIXES = ("پرونده خبری ", "Daily News Digest ")
 
+_AI_CHAT_CALLBACK_PREFIXES = ("aiact_", "stopstream_")
+
+_NON_CHAT_BOT_PREFIXES = (
+    "پرونده خبری ",
+    "Daily News Digest ",
+    "🎮 سالن بازی",
+    "🎮 بازی‌ها",
+    "🔔 یادآوری",
+    "🔔 لیست یادآوری",
+    "⚠️ Deadline Expired",
+    "📋 Active Todo",
+    "📋 لیست کارهای",
+    "📋 خلاصه‌ی ",
+    "📝 New Todo",
+    "📝 Task:",
+    "✅ Task Added",
+    "✅ یادآوری ثبت شد",
+    "📅 Set Deadline",
+    "☠️ Expired Tasks",
+    "🕵️ سلام! من ال",
+    "🕵️ من ال (L) هستم",
+    "🕵️ سلام به همه! من ال",
+    "🎭 انتخاب شخصیت",
+    "📖 راهنمای سریع",
+    "📖 راهنمای استفاده از سرویس ترجمه",
+    "🗂 گفتوگوهای شما",
+    "🗂 هنوز گفتوگویی نداری",
+    "💎 اشتراک ویژه",
+    "💎 مدیریت اشتراک",
+    "🎁 دعوت از دوستان",
+    "🧠 انتخاب مدل",
+    "📊 آمار سیستم",
+    "⚙️ پنل مدیریت",
+    "💱 ",
+    "🌤 ",
+    "🕌 ",
+    "🎵 ",
+    "🎨 خروجی ساخت تصویر",
+    "خروجی پردازش تصویر:",
+    "📦 پروژه کد آماده شد",
+    "💻 فایل کد آماده شد",
+    "🎉 پرداخت با موفقیت",
+    "🎉 تبریک!",
+    "🔒 عضویت",
+    "⛔ ",
+    "🚫 ",
+    "⏹ ",
+    "🗣 پرونده‌ها الان سشنی شدند",
+    "تمام مدارک، شواهد و حافظه این گفتوگو پاکسازی شد",
+    "رفتار تو تمرکز من را به هم میزند",
+    "شما صلاحیت دسترسی به این پرونده",
+)
+
+
+def _has_non_chat_inline_keyboard(replied) -> bool:
+    """True when `replied` carries an inline keyboard belonging to a UI menu,
+    wizard, reminder alarm, game launcher, Force-Join, or utility rather than
+    an AI chat reply (whose only inline buttons are `aiact_*` / `stopstream_*`)."""
+    rm = getattr(replied, "reply_markup", None)
+    rows = getattr(rm, "inline_keyboard", None) if rm is not None else None
+    if not rows:
+        return False
+    for row in rows:
+        for btn in row or ():
+            if (
+                getattr(btn, "url", None)
+                or getattr(btn, "web_app", None)
+                or getattr(btn, "switch_inline_query", None)
+                or getattr(btn, "switch_inline_query_current_chat", None)
+                or getattr(btn, "pay", None)
+            ):
+                return True
+            cb = getattr(btn, "callback_data", None)
+            if cb and not str(cb).startswith(_AI_CHAT_CALLBACK_PREFIXES):
+                return True
+    return False
+
+
+def _has_explicit_bot_call(raw_text: str, bot_username: str = "") -> bool:
+    """True when the user explicitly addresses L at the start (`L` / `ال`) or
+    via `@BotUsername` — used to override the non-chat reply block."""
+    if not raw_text:
+        return False
+    if is_name_call(raw_text)[0]:
+        return True
+    if bot_username and f"@{bot_username.lower()}" in raw_text.lower():
+        return True
+    return False
+
+
+def _has_explicit_light_call(raw_text: str, light_username: str = "") -> bool:
+    """True when the user explicitly addresses Light at the start (`لایت` / `Light`)
+    or via `@LightUsername`."""
+    if not raw_text:
+        return False
+    stripped = raw_text.strip()
+    if stripped == "لایت" or stripped.lower() == "light":
+        return True
+    if stripped.startswith("لایت") and (len(stripped) == 4 or stripped[4] in " \t\n\r\f\v"):
+        return True
+    if stripped.lower().startswith("light") and (len(stripped) == 5 or stripped[5] in " \t\n\r\f\v"):
+        return True
+    if light_username and f"@{light_username.lower()}" in raw_text.lower():
+        return True
+    return False
+
+
+def _replied_text_for_reaction(replied) -> str:
+    """Extract concise text/caption (or media label) of `replied` for Gemini
+    Decision 2 reaction context."""
+    if replied is None:
+        return ""
+    txt = (getattr(replied, "text", None) or getattr(replied, "caption", None) or "").strip()
+    if txt:
+        return txt[:700]
+    if getattr(replied, "video", None):
+        return "[ویدیو ارسال‌شده توسط ربات]"
+    if getattr(replied, "photo", None):
+        return "[تصویر ارسال‌شده توسط ربات]"
+    if getattr(replied, "audio", None) or getattr(replied, "voice", None):
+        return "[فایل صوتی ارسال‌شده توسط ربات]"
+    if getattr(replied, "document", None):
+        return "[فایل ارسال‌شده توسط ربات]"
+    if getattr(replied, "animation", None):
+        return "[گیف ارسال‌شده توسط ربات]"
+    return ""
+
 
 def _is_ignored_bot_reply(message, bot_id=None):
-    """True when the user is replying to a bot message that should NOT trigger
-    an AI reply: re-uploaded Instagram/YouTube media, Guest Mode Instagram
-    media, or a Daily News Digest broadcast."""
+    """True when the user is replying to a non-chat bot message that should NOT
+    trigger an AI text reply (unless the user explicitly calls `L`/`ال`):
+    menus (`/play`, `/start`, `/mode`, `/session`, `/vip`, `/model`, `/admin`),
+    reminders & todo alarms/wizards/lists, utility cards, re-uploaded media,
+    Daily News Digests, Arena cards, Force-Join/system notices, etc."""
     replied = getattr(message, "reply_to_message", None)
     if not replied:
         return False
@@ -169,14 +299,21 @@ def _is_ignored_bot_reply(message, bot_id=None):
         or getattr(replied, "photo", None)
         or getattr(replied, "animation", None)
         or getattr(replied, "document", None)
+        or getattr(replied, "audio", None)
+        or getattr(replied, "voice", None)
+        or getattr(replied, "sticker", None)
+        or getattr(replied, "invoice", None)
     )
-    if bot_id and has_media and via_id == bot_id:
+    if bot_id and has_media and (via_id == bot_id or from_id == bot_id):
         return True
 
-    # Fallback for Daily News Digest messages sent prior to bot_media_messages marking.
-    replied_text = (getattr(replied, "text", None) or "").lstrip("* \n")
-    if bot_id and from_id == bot_id and replied_text.startswith(_DIGEST_HEADING_PREFIXES):
-        return True
+    if bot_id and from_id == bot_id:
+        if _has_non_chat_inline_keyboard(replied):
+            return True
+        raw_replied_text = getattr(replied, "text", None) or ""
+        normalized_text = re.sub(r"[\*_`]+", "", raw_replied_text).lstrip()
+        if normalized_text.startswith(_NON_CHAT_BOT_PREFIXES):
+            return True
 
     return False
 
@@ -317,17 +454,26 @@ def handle_all_messages(message):
     if not should_respond(message):
         return
 
-    # Replying to a media message the bot re-uploaded (Instagram/YouTube
-    # download, Guest Mode IG post) or a Daily News Digest is NOT a chat
-    # follow-up — silently ignore instead of burning a model call.
-    if _is_ignored_bot_reply(message, get_bot_identity().get("id")):
+    # Replying to a non-chat bot message (menus like /play, reminders/wizards,
+    # media downloads, digests, utility cards, system notices, etc.) does NOT
+    # trigger an AI text reply unless the user explicitly calls L / ال (or @bot).
+    # Without an explicit call, only evaluate the reply + replied message for a
+    # smart Telegram reaction via Gemini Decision 2.
+    identity = get_bot_identity()
+    bot_username = (identity.get("username") or "") if isinstance(identity, dict) else ""
+    bot_id = identity.get("id") if isinstance(identity, dict) else None
+    raw_text = extract_text_from_message(message)
+    if _is_ignored_bot_reply(message, bot_id) and not _has_explicit_bot_call(raw_text, bot_username):
+        reactions_svc.maybe_react_to_message(
+            bot,
+            message,
+            raw_text,
+            replied_text=_replied_text_for_reaction(getattr(message, "reply_to_message", None)),
+            allow_none=True,
+        )
         return
 
     try:
-        identity = get_bot_identity()
-        bot_username = identity["username"] or ""
-        bot_id = identity.get("id")
-        raw_text = extract_text_from_message(message)
         turn_born = time.time()  # resurrection guard: post-reset saves are dropped
 
         if message.content_type == "text" and raw_text and is_debate_trigger(raw_text):
@@ -355,7 +501,7 @@ def handle_all_messages(message):
                         raw_text = ""
                     else:
                         response = random.choice(PERSIAN_NAME_RESPONSES)
-                        _safe_reply_to(bot, message, response)
+                        _safe_reply_to(bot, message, response, mark_non_chat=False)
                         return
                 elif stripped.startswith("L ") or stripped.startswith("L\t") or stripped.startswith("L\n"):
                     raw_text = stripped[1:].lstrip()
@@ -440,6 +586,15 @@ def handle_all_messages(message):
                 is_doc=False,
                 allow_actions=True,
             )
+            if turn_decision is not None and turn_decision.get("reaction_only"):
+                reactions_svc.maybe_react_to_message(
+                    bot,
+                    message,
+                    clean_text,
+                    replied_text=replied_ctx["text"],
+                    allow_none=False,
+                )
+                return
             gen_intent = (
                 filegen_svc.detect_generation_intent(clean_text, decision_hint=turn_decision)
                 if turn_decision is not None
@@ -550,6 +705,7 @@ def handle_all_messages(message):
                             bot.delete_message(message.chat.id, status_msg.message_id)
                         except Exception:
                             pass
+                    reactions_svc.mark_non_chat_message(sent_doc, kind="filegen")
                     METRICS["handled"] += 1
                     return
                 finally:
@@ -1099,7 +1255,18 @@ if bot_light:
         if not should_respond_light(message):
             return
 
-        if _is_ignored_bot_reply(message, get_bot_light_identity().get("id")):
+        light_ident = get_bot_light_identity()
+        light_id = light_ident.get("id") if isinstance(light_ident, dict) else None
+        light_username = (light_ident.get("username") or "") if isinstance(light_ident, dict) else ""
+        raw_text_pre = extract_text_from_message(message)
+        if _is_ignored_bot_reply(message, light_id) and not _has_explicit_light_call(raw_text_pre, light_username):
+            reactions_svc.maybe_react_to_message(
+                bot_light,
+                message,
+                raw_text_pre,
+                replied_text=_replied_text_for_reaction(getattr(message, "reply_to_message", None)),
+                allow_none=True,
+            )
             return
 
         try:
@@ -1168,6 +1335,26 @@ if bot_light:
             if not clean_light_text and replied_ctx["has_analyzable"]:
                 clean_light_text = "این پیام را بررسی و تحلیل کن."
 
+            light_has_url = "http://" in clean_light_text.lower() or "https://" in clean_light_text.lower()
+            light_turn_decision = None
+            if clean_light_text and not light_has_url and decision_svc.is_active():
+                light_turn_decision = decision_svc.decide_turn(
+                    clean_light_text,
+                    replied_text=replied_ctx["text"],
+                    has_url=False,
+                    is_doc=False,
+                    allow_actions=False,
+                )
+                if light_turn_decision is not None and light_turn_decision.get("reaction_only"):
+                    reactions_svc.maybe_react_to_message(
+                        bot_light,
+                        message,
+                        clean_light_text,
+                        replied_text=replied_ctx["text"],
+                        allow_none=False,
+                    )
+                    return
+
             if replied_ctx["memory_tag"]:
                 tagged_user_text = f"[{user_first_name}] {replied_ctx['memory_tag']}: {clean_light_text}"
             else:
@@ -1203,13 +1390,14 @@ if bot_light:
 
                 search_context = ""
                 if url_ok_count == 0 and not progress.is_cancelled():
-                    light_turn_decision = decision_svc.decide_turn(
-                        clean_light_text,
-                        replied_text=replied_ctx["text"],
-                        has_url=("http://" in clean_light_text.lower() or "https://" in clean_light_text.lower()),
-                        is_doc=False,
-                        allow_actions=False,
-                    )
+                    if light_turn_decision is None:
+                        light_turn_decision = decision_svc.decide_turn(
+                            clean_light_text,
+                            replied_text=replied_ctx["text"],
+                            has_url=light_has_url,
+                            is_doc=False,
+                            allow_actions=False,
+                        )
                     search_input = clean_light_text
                     if light_turn_decision is None and replied_ctx["text"] and len(clean_light_text) < 120:
                         search_input = f"{replied_ctx['text'][:350]}\n{clean_light_text}"

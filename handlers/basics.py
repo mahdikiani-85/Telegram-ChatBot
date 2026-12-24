@@ -21,6 +21,7 @@ from limits import rate_limiter
 from metrics import METRICS
 from services import panel_settings as ps
 from services import personas as persona_svc
+from services.reactions import mark_non_chat_message
 from services.streaming import (
     _handle_stop_callback_generic,
     _handle_stop_generic,
@@ -164,13 +165,14 @@ def handle_image_generation(message):
             # terminate the code span and make sendPhoto 400 (can't parse
             # entities) — after the image was already paid for.
             caption_text = f"خروجی پردازش تصویر:\n\n`{sanitize_backtick_span(display_prompt)}`"
-            bot.send_photo(
+            sent_photo = bot.send_photo(
                 chat_id=message.chat.id,
                 photo=image_bytes,
                 reply_to_message_id=message.message_id,
                 caption=caption_text,
                 parse_mode="Markdown",
             )
+            mark_non_chat_message(sent_photo, kind="pic")
         else:
             if processing_msg:
                 bot.edit_message_text(
@@ -350,7 +352,8 @@ def handle_start(message):
                                 f"**{reward['granted_vip_days']} روز اشتراک VIP رایگان** برایتان فعال شد!"
                             )
                         try:
-                            bot.send_message(ref_uid, notice, parse_mode="Markdown")
+                            sent_ref = bot.send_message(ref_uid, notice, parse_mode="Markdown")
+                            mark_non_chat_message(sent_ref, kind="referral")
                         except Exception:
                             pass
                         text, kb = _build_start_hub(message.chat, message.from_user.id)
@@ -661,11 +664,12 @@ def handle_session_switch(call):
                             reply_markup=kb,
                         )
                     except Exception:
-                        bot.send_message(
+                        sent_sw = bot.send_message(
                             call.message.chat.id,
                             f"✅ روی گفتوگوی `{session_id}` سوییچ شدید.",
                             parse_mode="Markdown",
                         )
+                        mark_non_chat_message(sent_sw, kind="session")
         else:
             bot.answer_callback_query(call.id, "❌ این گفتگو حذف شده.", show_alert=True)
     except Exception:
@@ -713,6 +717,7 @@ def _send_session_list(message):
     user_id = message.from_user.id
     text, markup = _render_sessions_panel(user_id, include_home_back=False)
     try:
-        bot.send_message(message.chat.id, text, parse_mode="Markdown", reply_markup=markup)
+        sent = bot.send_message(message.chat.id, text, parse_mode="Markdown", reply_markup=markup)
     except Exception:
-        bot.send_message(message.chat.id, text, reply_markup=markup)
+        sent = bot.send_message(message.chat.id, text, reply_markup=markup)
+    mark_non_chat_message(sent, kind="session")

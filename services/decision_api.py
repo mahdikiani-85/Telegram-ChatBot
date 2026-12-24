@@ -57,6 +57,9 @@ LIVE_SEARCH_THRESHOLD = 0.65
 ROUTE_SEARCH_MIN_CONF = 0.55
 REWRITE_QUERY_THRESHOLD = 0.58
 WORTH_REMEMBERING_THRESHOLD = 0.55
+NEEDS_TEXT_REPLY_THRESHOLD = 0.42
+REACTION_ONLY_MAX_CHARS = 220
+REACTION_MIN_CONF = 0.25
 
 _VALID_ROUTES = frozenset({"chat", "web_search", "image_gen", "image_search", "pdf", "code"})
 _VALID_TOPICS = frozenset({"general", "news", "finance"})
@@ -157,6 +160,20 @@ _TURN_QUESTIONS = {
             "Does the user's message reveal a durable personal fact, preference, hobby, occupation, location, "
             "ongoing project, or long-term goal about the user that is worth saving to long-term memory? "
             "Greetings, one-off questions, search commands, media requests, and generic facts answer NO."
+        ),
+    },
+    "needs_text_reply": {
+        "type": "noul",
+        "instructions": (
+            "Does the user's latest message genuinely need a written text reply from the assistant? "
+            "Answer YES for ANY question, task, request, command, greeting or farewell "
+            "(e.g. 'سلام', 'چطوری', 'شبت بخیر', 'صبح بخیر', 'بای'), conversation starter, "
+            "emotional sharing, opinion/discussion topic, OR profanity/insult COMBINED with a question or request. "
+            "Answer NO ONLY when NO text reply is needed and a quick emoji reaction alone is the ideal response — "
+            "such as: pure thanks/gratitude ('ممنون', 'مرسی', 'دمت گرم', 'دستت درد نکنه', 'تشکر', 'thanks', 'ty'), "
+            "pure short acknowledgment/praise ('اوکی', 'باشه', 'حله', 'عالی', 'ایول', 'آفرین', 'باریکلا', 'ok', 'nice', 'cool'), "
+            "pure laughter or emoji-only reaction ('😂😂', 'هههه', '❤️', '👍'), "
+            "or pure standalone profanity/swearing/insult with NO question, NO request, and NO topic to answer."
         ),
     },
 }
@@ -444,6 +461,7 @@ def decide_turn(
     live_p = _extract_noul(answers, "needs_live_search", 0.0)
     rewrite_p = _extract_noul(answers, "query_needs_rewrite", 0.0)
     worth_p = _extract_noul(answers, "worth_remembering", 1.0)
+    needs_reply_p = _extract_noul(answers, "needs_text_reply", 1.0)
 
     topic, _t_conf = _extract_choice(answers, "search_topic", "general")
     if topic not in _VALID_TOPICS:
@@ -480,6 +498,18 @@ def decide_turn(
     if replied_text and len(text) < 90:
         needs_rewrite = True
 
+    needs_text_reply = bool(needs_reply_p >= NEEDS_TEXT_REPLY_THRESHOLD)
+    reaction_only = bool(
+        (not needs_text_reply)
+        and effective_route == "chat"
+        and (not should_search)
+        and image_part is None
+        and (not has_url)
+        and (not is_doc)
+        and bool(text)
+        and len(text) <= REACTION_ONLY_MAX_CHARS
+    )
+
     decision = {
         "source": "gemini_decision",
         "route": effective_route,
@@ -495,11 +525,91 @@ def decide_turn(
         "image_count": image_count,
         "worth_remembering": bool(worth_p >= WORTH_REMEMBERING_THRESHOLD),
         "worth_remembering_prob": round(worth_p, 3),
+        "needs_text_reply": needs_text_reply,
+        "needs_text_reply_prob": round(needs_reply_p, 3),
+        "reaction_only": reaction_only,
         "latency_ms": ms,
     }
     log.debug(
-        "GeminiDecision: route=%s(%.2f) search=%s(exp=%.2f,live=%.2f,rw=%s,topic=%s,tr=%s) img_n=%d mem=%.2f (%dms)",
-        decision["route"], route_conf, should_search, explicit_p, live_p,
-        needs_rewrite, topic, time_range, image_count, worth_p, ms,
+        "GeminiDecision: route=%s(%.2f) reply=%s(%.2f) react_only=%s search=%s(exp=%.2f,live=%.2f,rw=%s,topic=%s,tr=%s) img_n=%d mem=%.2f (%dms)",
+        decision["route"], route_conf, needs_text_reply, needs_reply_p, reaction_only,
+        should_search, explicit_p, live_p, needs_rewrite, topic, time_range, image_count, worth_p, ms,
     )
     return decision
+
+
+def choose_reaction(
+    user_text: str,
+    allowed_emojis: list[str],
+    *,
+    replied_text: str = "",
+    allow_none: bool = True,
+    descriptions: dict[str, str] | None = None,
+) -> tuple[str | None, float]:
+    """Use Gemini Decision 2 to select the single most fitting Telegram reaction
+    emoji from `allowed_emojis` (or `None` when `allow_none=True` and no
+    reaction fits).
+
+    Both `replied_text` (when present) and `user_text` are passed to the model
+    so replies to bot messages (menus, reminders, media, chat) get contextually
+    accurate reactions. Returns `(emoji_or_None, confidence)`.
+    """
+    text = (user_text or "").strip()
+    if not text or not allowed_emojis or not is_active():
+        return None, 0.0
+
+    desc_map = descriptions or {}
+    criteria: dict[str, str] = {}
+    for emo in allowed_emojis:
+        if not emo or emo == "none":
+            continue
+        criteria[emo] = desc_map.get(emo, f"React with {emo} when it fits the tone of the message.")
+    if not criteria:
+        return None, 0.0
+    if allow_none:
+        criteria["none"] = (
+            "No reaction fits well, or the message is neutral/off-topic/unrelated chatter "
+            "that is better left without a reaction."
+        )
+
+    parts = []
+    if replied_text:
+        parts.append(f"[Replied-to message]: {replied_text.strip()[:700]}")
+    parts.append(f"[User's message to react to]: {text[:1000]}")
+    payload = "\n\n".join(parts)
+
+    instructions = (
+        "Choose the SINGLE best Telegram emoji reaction for the user's message (Persian or English), "
+        "considering the replied-to message context if provided. "
+        "Examples: thanks/gratitude ('ممنون', 'مرسی', 'دمت گرم') -> heart/love or thumbs-up; "
+        "praise/excitement/cool -> fire, thumbs-up, clap, or heart-eyes; "
+        "funny/laughter -> laughing; "
+        "pure profanity/insult/hostility -> annoyed/skeptical/thumbs-down/clown/angry/moai (pick the best fitting available one); "
+        "sadness/bad news -> sad/crying/broken-heart; "
+        "agreement/acknowledgment ('اوکی', 'باشه', 'حله') -> thumbs-up, ok-hand, or salute."
+    )
+    if allow_none:
+        instructions += " Pick 'none' if reacting would feel awkward, random, or uncalled for."
+
+    questions = {
+        "reaction": {
+            "type": "choice",
+            "instructions": instructions,
+            "criteria": criteria,
+        }
+    }
+    answers, ms, _status, _err = call_decisions(payload, questions, timeout=6)
+    if answers is None:
+        return None, 0.0
+
+    choice, conf = _extract_choice(answers, "reaction", "none" if allow_none else "")
+    if not choice or choice == "none" or choice not in criteria:
+        log.debug("GeminiDecision reaction: none (raw=%r conf=%.2f, %dms)", choice, conf, ms)
+        return None, round(conf, 3)
+
+    if allow_none and conf < REACTION_MIN_CONF:
+        log.debug("GeminiDecision reaction below threshold: %r conf=%.2f (%dms)", choice, conf, ms)
+        return None, round(conf, 3)
+
+    log.debug("GeminiDecision reaction: %s (conf=%.2f, %dms)", choice, conf, ms)
+    return choice, round(conf, 3)

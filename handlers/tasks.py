@@ -11,6 +11,7 @@ from db import repo
 from handlers.shared import is_admin
 from metrics import METRICS
 from services import panel_settings as ps
+from services.reactions import mark_non_chat_message
 from services.streaming import (
     _safe_reply_to,
     escape_markdown,
@@ -201,13 +202,14 @@ def handle_todo_command(message):
         })
 
         assignee_line = f"\n👥 **مسئول:** @{assignee_username}" if assignee_username else ""
-        bot.send_message(
+        sent = bot.send_message(
             message.chat.id,
             f"📝 **New Todo Task:**\n`{sanitize_backtick_span(task_text)}`{assignee_line}\n\n"
             "🔽 اولویت را انتخاب کنید:",
             parse_mode="Markdown",
             reply_markup=markup,
         )
+        mark_non_chat_message(sent, kind="todo_wizard")
     except Exception:
         log.error("TODO COMMAND ERROR", exc_info=True)
         _safe_reply_to(bot, message, "❌ خطایی در ایجاد تسک رخ داد.")
@@ -361,7 +363,8 @@ def _finalize_todo_save(chat_id_str, user_id, session, deadline, recurrence, cal
             pass
         bot.answer_callback_query(call.id, "✅ تسک اضافه شد!")
     else:
-        bot.send_message(message.chat.id, text, parse_mode="Markdown")
+        sent = bot.send_message(message.chat.id, text, parse_mode="Markdown")
+        mark_non_chat_message(sent, kind="todo_saved")
 
 @bot.callback_query_handler(func=lambda c: c.data and c.data.startswith("todo_dl_none_"))
 def handle_todo_deadline_none(call):
@@ -627,13 +630,14 @@ def handle_remind_command(message):
         )
 
         assignee_line = f"\n👥 **مسئول:** @{assignee_username}" if assignee_username else ""
-        bot.send_message(
+        sent = bot.send_message(
             message.chat.id,
             f"🔔 **یادآوری جدید:**\n`{reminder_text}`{assignee_line}\n\n"
             "🔽 زمان اجرا را انتخاب کنید:",
             parse_mode="Markdown",
             reply_markup=markup,
         )
+        mark_non_chat_message(sent, kind="remind_wizard")
     except Exception:
         log.error("REMIND COMMAND ERROR", exc_info=True)
         _safe_reply_to(bot, message, "❌ خطایی در ایجاد یادآوری رخ داد.")
@@ -791,7 +795,8 @@ def _finalize_reminder_save(chat, user_id, payload, recurrence, call=None, messa
             pass
         bot.answer_callback_query(call.id, "✅ یادآوری ثبت شد!")
     else:
-        bot.send_message(message.chat.id, text, parse_mode="Markdown")
+        sent = bot.send_message(message.chat.id, text, parse_mode="Markdown")
+        mark_non_chat_message(sent, kind="remind_saved")
 
 @bot.callback_query_handler(func=lambda c: c.data and c.data.startswith("remind_rec_"))
 def handle_remind_recurrence(call):
@@ -959,7 +964,7 @@ def _handle_reminder_time_text(message, session_key, user_id, user_text):
 
     if payload.get("assignee_username"):
         _remind_pending_recurrence.set(session_key, {**payload, "mention_type": "assignee"})
-        bot.send_message(
+        sent = bot.send_message(
             message.chat.id,
             f"🔔 **یادآوری:** `{sanitize_backtick_span(payload['text'])}`\n"
             f"⏰ **زمان:** {time_display}\n"
@@ -968,6 +973,7 @@ def _handle_reminder_time_text(message, session_key, user_id, user_text):
             parse_mode="Markdown",
             reply_markup=_recurrence_markup(user_id),
         )
+        mark_non_chat_message(sent, kind="remind_wizard")
         return
 
     _remind_pending_mention.set(session_key, payload)
@@ -976,7 +982,7 @@ def _handle_reminder_time_text(message, session_key, user_id, user_text):
         types.InlineKeyboardButton("👤 Only Me", callback_data=f"remind_ment_me_{user_id}"),
         types.InlineKeyboardButton("📢 All Members", callback_data=f"remind_ment_all_{user_id}"),
     )
-    bot.send_message(
+    sent = bot.send_message(
         message.chat.id,
         f"🔔 **یادآوری:** `{sanitize_backtick_span(payload['text'])}`\n"
         f"⏰ **زمان:** {time_display}\n\n"
@@ -984,6 +990,7 @@ def _handle_reminder_time_text(message, session_key, user_id, user_text):
         parse_mode="Markdown",
         reply_markup=markup,
     )
+    mark_non_chat_message(sent, kind="remind_wizard")
 
 def _handle_reminder_recurrence_text(message, session_key, user_id, user_text):
     """Process custom recurrence interval input for reminders."""
@@ -1047,7 +1054,7 @@ def _handle_todo_deadline_text(message, session_key, user_id, user_text):
         types.InlineKeyboardButton("📆 Weekly", callback_data=f"todo_rec_weekly_{user_id}"),
     )
     markup.add(types.InlineKeyboardButton("⚙️ Custom Recurrence", callback_data=f"todo_customrec_{user_id}"))
-    bot.send_message(
+    sent = bot.send_message(
         message.chat.id,
         f"📝 **Task:** `{sanitize_backtick_span(session['text'])}`\n"
         f"⏰ **Deadline:** {dl_display}\n\n"
@@ -1055,6 +1062,7 @@ def _handle_todo_deadline_text(message, session_key, user_id, user_text):
         parse_mode="Markdown",
         reply_markup=markup,
     )
+    mark_non_chat_message(sent, kind="todo_wizard")
 
 def _handle_todo_recurrence_text(message, session_key, user_id, user_text):
     """Process custom recurrence interval input for a recurring todo."""
@@ -1113,12 +1121,13 @@ def handle_todos_command(message):
             return
 
         markup = _build_todo_list_markup(todos) if todos else types.InlineKeyboardMarkup()
-        bot.send_message(
+        sent = bot.send_message(
             message.chat.id,
             full_text,
             parse_mode="Markdown",
             reply_markup=markup,
         )
+        mark_non_chat_message(sent, kind="todo_list")
     except Exception:
         log.error("TODOS LIST ERROR", exc_info=True)
         _safe_reply_to(bot, message, "❌ خطایی در نمایش لیست کارها رخ داد.")
@@ -1379,10 +1388,11 @@ def handle_reminders_command(message):
                 "🔔 لیست یادآوری‌ها خالی است.\nاز `/remind [متن]` برای افزودن استفاده کنید.",
                 parse_mode="Markdown")
             return
-        bot.send_message(
+        sent = bot.send_message(
             message.chat.id, text, parse_mode="Markdown",
             reply_markup=_build_reminder_list_markup(reminders),
         )
+        mark_non_chat_message(sent, kind="reminder_list")
     except Exception:
         log.error("REMINDERS LIST ERROR", exc_info=True)
         _safe_reply_to(bot, message, "❌ خطایی در نمایش لیست یادآوری‌ها رخ داد.")

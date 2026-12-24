@@ -138,7 +138,10 @@ def _fire_reminder(rid, expected_trigger):
         return
     try:
         alarm_text, markup = _build_reminder_alarm(rid, fchat, fcreator, ftext, fmention, fassuser)
-        bot.send_message(int(fchat), alarm_text, parse_mode="Markdown", reply_markup=markup)
+        sent = bot.send_message(int(fchat), alarm_text, parse_mode="Markdown", reply_markup=markup)
+        from services.reactions import mark_non_chat_message
+
+        mark_non_chat_message(sent, kind="reminder")
     except Exception as e:
         if _classify_dispatch_error(e) == "permanent":
             attempts = repo.note_reminder_failure(rid)
@@ -206,7 +209,10 @@ def _fire_todo_expiry(tid, expected_deadline):
             f"📌 {escape_markdown(ftext)}{assignee_str}\n\n"
             f"Created by: [User](tg://user?id={fcreator})"
         )
-        bot.send_message(int(fchat), alert_text, parse_mode="Markdown")
+        sent = bot.send_message(int(fchat), alert_text, parse_mode="Markdown")
+        from services.reactions import mark_non_chat_message
+
+        mark_non_chat_message(sent, kind="todo_expiry")
     except Exception as e:
         if _classify_dispatch_error(e) == "permanent":
             attempts = repo.note_todo_failure(tid)

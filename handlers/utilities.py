@@ -20,6 +20,7 @@ from services import image_search as img_search_svc
 from services import music as music_svc
 from services import panel_settings as ps
 from services import rates as rates_svc
+from services.reactions import mark_non_chat_message
 from services import weather_prayer as wp_svc
 from services.streaming import _safe_reply_to, finalize_message_generic, rate_limited_reply
 
@@ -42,17 +43,19 @@ def _strip_optional_bot_prefix(text: str) -> str:
     return s
 
 
-def _send_card(message, markdown_text: str):
-    """Send a rich/markdown card replying to `message`."""
+def _send_card(message, markdown_text: str, kind: str = "utility"):
+    """Send a rich/markdown card replying to `message` and mark it non-chat."""
     try:
-        finalize_message_generic(bot, message, None, markdown_text, [])
+        sent_ids = []
+        finalize_message_generic(bot, message, None, markdown_text, sent_ids)
+        mark_non_chat_message(sent_ids, kind=kind)
         return
     except Exception:
         log.debug("utilities rich send failed; falling back to Markdown", exc_info=True)
     try:
-        _safe_reply_to(bot, message, markdown_text, parse_mode="Markdown")
+        _safe_reply_to(bot, message, markdown_text, parse_mode="Markdown", non_chat_kind=kind)
     except Exception:
-        _safe_reply_to(bot, message, markdown_text)
+        _safe_reply_to(bot, message, markdown_text, non_chat_kind=kind)
 
 
 def _detect_ambient_kind(text: str) -> tuple[str, object] | None:
@@ -110,22 +113,24 @@ def _execute_rate(message, query: dict, explicit: bool = False):
             sent_photo = False
             if png_bytes:
                 try:
-                    bot.send_photo(
+                    sent_p = bot.send_photo(
                         chat_id=message.chat.id,
                         photo=png_bytes,
                         caption=card_caption[:1024],
                         parse_mode="Markdown",
                         reply_to_message_id=getattr(message, "message_id", None),
                     )
+                    mark_non_chat_message(sent_p, kind="rate")
                     sent_photo = True
                 except Exception:
                     try:
-                        bot.send_photo(
+                        sent_p = bot.send_photo(
                             chat_id=message.chat.id,
                             photo=png_bytes,
                             caption=card_caption[:1024],
                             reply_to_message_id=getattr(message, "message_id", None),
                         )
+                        mark_non_chat_message(sent_p, kind="rate")
                         sent_photo = True
                     except Exception:
                         log.debug("Rate photo send failed; falling back to text card", exc_info=True)
